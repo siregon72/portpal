@@ -1,6 +1,6 @@
 {
   "name": "@siregon72/portpal",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "See which dev servers are running on which ports — and stop them. Zero dependencies, works on Windows, macOS and Linux.",
   "type": "module",
   "bin": {
