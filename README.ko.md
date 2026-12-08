@@ -4,7 +4,7 @@
 
 **내 PC에서 어떤 개발 서버가 어느 포트를 쓰고 있는지 한눈에 보고, 바로 끄세요.**
 
-<img src="docs/demo.svg" alt="portpal 실행 화면" width="760">
+<img src="https://raw.githubusercontent.com/siregon72/portpal/main/docs/demo.svg" alt="portpal 실행 화면" width="760">
 
 [English](README.md)
 
@@ -21,13 +21,13 @@ Error: listen EADDRINUSE: address already in use :::3000
 ## 시작하기
 
 ```bash
-npx github:siregon72/portpal
+npx portpal
 ```
 
 전역 설치:
 
 ```bash
-npm install -g github:siregon72/portpal
+npm install -g portpal
 portpal
 ```
 
