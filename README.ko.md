@@ -21,13 +21,13 @@ Error: listen EADDRINUSE: address already in use :::3000
 ## 시작하기
 
 ```bash
-npx portpal
+npx @siregon72/portpal
 ```
 
 전역 설치:
 
 ```bash
-npm install -g portpal
+npm install -g @siregon72/portpal
 portpal
 ```
 

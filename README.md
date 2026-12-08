@@ -4,7 +4,7 @@
 
 **See which dev servers are running on which ports — and stop them.**
 
-[![npm](https://img.shields.io/npm/v/portpal)](https://www.npmjs.com/package/portpal)
+[![npm](https://img.shields.io/npm/v/@siregon72/portpal)](https://www.npmjs.com/package/@siregon72/portpal)
 [![CI](https://github.com/siregon72/portpal/actions/workflows/ci.yml/badge.svg)](https://github.com/siregon72/portpal/actions/workflows/ci.yml)
 ![zero dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
 ![platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue)
@@ -27,13 +27,13 @@ You have five terminals open. Something is on port 3000. Is it the Next.js app f
 ## Quick start
 
 ```bash
-npx portpal
+npx @siregon72/portpal
 ```
 
 or install it globally:
 
 ```bash
-npm install -g portpal
+npm install -g @siregon72/portpal
 portpal
 ```
 
@@ -88,7 +88,7 @@ portpal open <port>        open http://localhost:<port> in your browser
 }
 ```
 
-Add it to a project with `npm i -D portpal`. `portpal kill` exits with `0` when the port is already free, so it is safe to put in front of any command.
+Add it to a project with `npm i -D @siregon72/portpal`. `portpal kill` exits with `0` when the port is already free, so it is safe to put in front of any command.
 
 ### Who is on that port?
 
