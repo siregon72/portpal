@@ -12,7 +12,7 @@
   ],
   "scripts": {
     "start": "node bin/portpal.js",
-    "test": "node --test test/parse.test.js test/detect.test.js test/format.test.js test/scan.test.js"
+    "test": "node --test test/parse.test.js test/detect.test.js test/format.test.js test/cli.test.js test/scan.test.js"
   },
   "engines": {
     "node": ">=18"

@@ -1,9 +1,13 @@
 import readline from 'node:readline';
 import { scan } from './scan.js';
 import { copy, killPid, openUrl } from './actions.js';
-import { c, details, pad, table, truncate, width } from './format.js';
+import { c, details, pad, stripAnsi, table, truncate, width } from './format.js';
 
 const REFRESH_MS = 2500;
+const MESSAGE_MS = 3000;
+
+const ALT_SCREEN_ON = '\x1b[?1049h\x1b[?25l\x1b[H\x1b[2J';
+const ALT_SCREEN_OFF = '\x1b[?25h\x1b[?1049l';
 
 /** Full-screen, auto-refreshing list. Resolves when the user quits. */
 export function interactive({ all = false } = {}) {
@@ -21,43 +25,75 @@ export function interactive({ all = false } = {}) {
     error: null,
   };
 
-  let timer = null;
-  let busy = false;
-  let done;
-  const finished = new Promise((r) => (done = r));
+  let refreshTimer = null;
+  let messageTimer = null;
+  let scanning = false;
+  let finish;
+  const finished = new Promise((resolve) => (finish = resolve));
 
   const selected = () => state.rows[state.sel];
+  const select = (i) => {
+    state.sel = Math.max(0, Math.min(i, state.rows.length - 1));
+  };
 
   async function refresh() {
-    if (busy) return;
-    busy = true;
+    if (scanning) return;
+    scanning = true;
     try {
       const keep = selected();
       state.rows = await scan({ all: state.all });
       state.error = null;
       // Keep the cursor on the same server when rows shift around.
-      if (keep) {
-        const i = state.rows.findIndex((r) => r.pid === keep.pid && r.port === keep.port);
-        if (i >= 0) state.sel = i;
-      }
-      state.sel = Math.min(state.sel, Math.max(0, state.rows.length - 1));
+      const i = keep ? state.rows.findIndex((r) => r.pid === keep.pid && r.port === keep.port) : -1;
+      select(i >= 0 ? i : state.sel);
     } catch (e) {
       state.error = e.message;
     } finally {
       state.loading = false;
-      busy = false;
+      scanning = false;
       render();
     }
   }
 
+  function listLines(cols, room) {
+    const count = state.rows.length;
+    const t = table(state.rows, cols - 2);
+    if (state.sel < state.offset) state.offset = state.sel;
+    if (state.sel >= state.offset + room) state.offset = state.sel - room + 1;
+    state.offset = Math.max(0, Math.min(state.offset, count - room));
+
+    const lines = [c.gray(`  ${t.header}`)];
+    for (let i = state.offset; i < Math.min(count, state.offset + room); i++) {
+      lines.push(i === state.sel ? c.inverse(`> ${pad(t.plain[i], cols - 3)}`) : `  ${t.lines[i]}`);
+    }
+    if (count > room) lines.push(c.gray(`  ${state.sel + 1}/${count}`));
+    return lines;
+  }
+
+  function statusLine() {
+    if (state.confirm) {
+      const r = state.confirm;
+      return c.yellow(`Stop ${r.framework || r.process} (pid ${r.pid}) on :${r.port}? `) + c.bold('y') + c.gray('/n');
+    }
+    if (state.message) return state.message.ok ? c.green(state.message.text) : c.red(state.message.text);
+    return '';
+  }
+
+  function footer(cols) {
+    const keys = [
+      ['↑↓', 'move'], ['enter', 'open'], ['x', 'stop'], ['c', 'copy url'],
+      ['a', state.all ? 'dev only' : 'all ports'], ['r', 'refresh'], ['q', 'quit'],
+    ];
+    // Drop hints (keeping "quit") until the footer fits the terminal.
+    while (keys.length > 1 && width(keys.map(([k, v]) => `${k} ${v}`).join('   ')) > cols - 1) keys.splice(-2, 1);
+    return keys.map(([k, v]) => `${c.bold(k)} ${c.gray(v)}`).join('   ');
+  }
+
   function render() {
     const cols = out.columns || 100;
-    const rowsAvail = out.rows || 30;
-    const lines = [];
-
+    const height = out.rows || 30;
     const count = state.rows.length;
-    const title = `${c.bold('portpal')}  ${c.gray(state.all ? `${count} listening ports` : `${count} dev server${count === 1 ? '' : 's'}`)}`;
-    lines.push(title, '');
+    const lines = [`${c.bold('portpal')}  ${c.gray(state.all ? `${count} listening ports` : `${count} dev server${count === 1 ? '' : 's'}`)}`, ''];
 
     if (state.error) {
       lines.push(c.red(state.error));
@@ -67,55 +103,32 @@ export function interactive({ all = false } = {}) {
       lines.push(c.green('No dev servers running. Every port is free.'));
       if (!state.all) lines.push(c.gray('Press a to show every listening port.'));
     } else {
-      const t = table(state.rows, cols - 2);
-      const detailLines = details(selected(), cols);
-      const listRoom = Math.max(3, rowsAvail - lines.length - detailLines.length - 6);
-
-      if (state.sel < state.offset) state.offset = state.sel;
-      if (state.sel >= state.offset + listRoom) state.offset = state.sel - listRoom + 1;
-      state.offset = Math.max(0, Math.min(state.offset, count - listRoom));
-
-      lines.push(c.gray(`  ${t.header}`));
-      for (let i = state.offset; i < Math.min(count, state.offset + listRoom); i++) {
-        lines.push(i === state.sel ? c.inverse(`> ${pad(t.plain[i], cols - 3)}`) : `  ${t.lines[i]}`);
-      }
-      if (count > listRoom) lines.push(c.gray(`  ${state.sel + 1}/${count}`));
-      lines.push('', ...detailLines);
+      const info = details(selected(), cols);
+      const room = Math.max(3, height - lines.length - info.length - 6);
+      lines.push(...listLines(cols, room), '', ...info);
     }
+    lines.push('', statusLine(), footer(cols));
 
-    lines.push('');
-    if (state.confirm) {
-      const r = state.confirm;
-      lines.push(c.yellow(`Stop ${r.framework || r.process} (pid ${r.pid}) on :${r.port}? `) + c.bold('y') + c.gray('/n'));
-    } else if (state.message) {
-      lines.push(state.message.ok ? c.green(state.message.text) : c.red(state.message.text));
-    } else {
-      lines.push('');
-    }
-
-    const keys = [
-      ['↑↓', 'move'], ['enter', 'open'], ['x', 'stop'], ['c', 'copy url'],
-      ['a', state.all ? 'dev only' : 'all ports'], ['r', 'refresh'], ['q', 'quit'],
-    ];
-    // Drop hints from the end until the footer fits the terminal.
-    while (keys.length > 1 && width(keys.map(([k, v]) => `${k} ${v}`).join('   ')) > cols - 1) keys.splice(-2, 1);
-    lines.push(keys.map(([k, v]) => `${c.bold(k)} ${c.gray(v)}`).join('   '));
-
-    const body = lines
-      .slice(0, rowsAvail)
-      .map((l) => (width(l) > cols ? truncate(l.replace(/\x1b\[[0-9;]*m/g, ''), cols - 1) : l))
-      .join('\x1b[K\n');
-    out.write(`\x1b[H${body}\x1b[K\x1b[J`);
+    // Last line of defence against wrapping, which would scroll the screen.
+    const fit = (l) => (width(l) > cols ? truncate(stripAnsi(l), cols - 1) : l);
+    out.write(`\x1b[H${lines.slice(0, height).map(fit).join('\x1b[K\n')}\x1b[K\x1b[J`);
   }
 
   function flash(text, ok = true) {
     state.message = { text, ok };
     render();
-    clearTimeout(flash.t);
-    flash.t = setTimeout(() => {
+    clearTimeout(messageTimer);
+    messageTimer = setTimeout(() => {
       state.message = null;
       render();
-    }, 3000);
+    }, MESSAGE_MS);
+  }
+
+  async function stop(r) {
+    flash(`stopping :${r.port}…`);
+    const res = await killPid(r.pid);
+    flash(res.ok ? `Stopped ${r.framework || r.process} on :${r.port}` : res.message, res.ok);
+    await refresh();
   }
 
   async function onKey(str, key = {}) {
@@ -124,15 +137,7 @@ export function interactive({ all = false } = {}) {
     if (state.confirm) {
       const r = state.confirm;
       state.confirm = null;
-      if (key.name === 'y') {
-        flash(`stopping :${r.port}…`);
-        const res = await killPid(r.pid);
-        flash(res.ok ? `Stopped ${r.framework || r.process} on :${r.port}` : res.message, res.ok);
-        await refresh();
-      } else {
-        flash('cancelled');
-      }
-      return;
+      return key.name === 'y' ? stop(r) : flash('cancelled');
     }
 
     const r = selected();
@@ -142,42 +147,38 @@ export function interactive({ all = false } = {}) {
         return quit();
       case 'up':
       case 'k':
-        state.sel = Math.max(0, state.sel - 1);
+        select(state.sel - 1);
         return render();
       case 'down':
       case 'j':
-        state.sel = Math.min(state.rows.length - 1, state.sel + 1);
+        select(state.sel + 1);
         return render();
       case 'pageup':
-        state.sel = Math.max(0, state.sel - 10);
+        select(state.sel - 10);
         return render();
       case 'pagedown':
-        state.sel = Math.min(state.rows.length - 1, state.sel + 10);
+        select(state.sel + 10);
         return render();
       case 'home':
-        state.sel = 0;
+        select(0);
         return render();
       case 'end':
-        state.sel = Math.max(0, state.rows.length - 1);
+        select(state.rows.length - 1);
         return render();
       case 'return':
       case 'o':
-        if (r) {
-          openUrl(r.url);
-          flash(`Opened ${r.url}`);
-        }
-        return;
+        if (!r) return;
+        openUrl(r.url);
+        return flash(`Opened ${r.url}`);
       case 'x':
       case 'delete':
       case 'backspace':
-        if (r) {
-          state.confirm = r;
-          render();
-        }
-        return;
+        if (!r) return;
+        state.confirm = r;
+        return render();
       case 'c':
-        if (r) flash((await copy(r.url)) ? `Copied ${r.url}` : 'Could not reach the clipboard', true);
-        return;
+        if (!r) return;
+        return (await copy(r.url)) ? flash(`Copied ${r.url}`) : flash('Could not reach the clipboard', false);
       case 'a':
         state.all = !state.all;
         state.sel = 0;
@@ -192,15 +193,22 @@ export function interactive({ all = false } = {}) {
     }
   }
 
+  function restoreTerminal() {
+    if (input.isTTY) input.setRawMode(false);
+    out.write(ALT_SCREEN_OFF);
+  }
+
   function quit() {
-    clearInterval(timer);
-    clearTimeout(flash.t);
+    clearInterval(refreshTimer);
+    clearTimeout(messageTimer);
     input.off('keypress', onKey);
     out.off('resize', render);
-    if (input.isTTY) input.setRawMode(false);
+    process.off('SIGINT', quit);
+    process.off('SIGTERM', quit);
+    process.off('exit', restoreTerminal);
     input.pause();
-    out.write('\x1b[?25h\x1b[?1049l');
-    done();
+    restoreTerminal();
+    finish();
   }
 
   readline.emitKeypressEvents(input);
@@ -208,11 +216,14 @@ export function interactive({ all = false } = {}) {
   input.resume();
   input.on('keypress', onKey);
   out.on('resize', render);
-  out.write('\x1b[?1049h\x1b[?25l\x1b[H\x1b[2J');
-  process.once('exit', () => out.write('\x1b[?25h\x1b[?1049l'));
+  // Some terminals deliver Ctrl-C as a signal even in raw mode.
+  process.on('SIGINT', quit);
+  process.on('SIGTERM', quit);
+  process.on('exit', restoreTerminal);
+  out.write(ALT_SCREEN_ON);
 
   render();
   refresh();
-  timer = setInterval(refresh, REFRESH_MS);
+  refreshTimer = setInterval(refresh, REFRESH_MS);
   return finished;
 }

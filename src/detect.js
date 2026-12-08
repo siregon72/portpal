@@ -84,9 +84,9 @@ function hasMarker(dir) {
   return MARKERS.some((m) => existsSync(join(dir, m)));
 }
 
-/** Walk up from `start` to the nearest folder that looks like a project root. */
 const normalize = (p) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 
+/** Walk up from `start` to the nearest folder that looks like a project root. */
 export function findProjectRoot(start) {
   const home = normalize(homedir());
   let dir = start;
@@ -124,39 +124,45 @@ function startDir(p) {
  * 1. a path that runs through node_modules / .venv / site-packages (very reliable)
  * 2. the process working directory (macOS / Linux)
  * 3. any other absolute path in the arguments (e.g. `node C:\app\server.js`)
+ * 4. a relative script path resolved against the working directory
+ * @returns {{ name: string, path: string } | null}
  */
 export function detectProject({ command, cwd }) {
-  const tokens = tokenize(command || '').flatMap((t) => {
+  const root = findRootInCommand(command || '', cwd);
+  return root ? projectInfo(root) : null;
+}
+
+function findRootInCommand(command, cwd) {
+  // "--config=C:\app\vite.config.js" → also consider the part after "=".
+  const tokens = tokenize(command).flatMap((t) => {
     const eq = t.indexOf('=');
     return eq > 0 ? [t, t.slice(eq + 1)] : [t];
   });
+  const [exe, ...args] = tokens;
   const abs = tokens.filter(isAbsolute);
 
   for (const t of abs) {
     const m = VENDOR_SEGMENT.exec(t);
-    if (!m) continue;
-    const root = t.slice(0, m.index);
-    if (root && !SYSTEM_DIR.test(root) && hasMarker(root)) return projectInfo(root);
+    const root = m && t.slice(0, m.index);
+    if (root && !SYSTEM_DIR.test(root) && hasMarker(root)) return root;
   }
 
   if (cwd) {
     const root = findProjectRoot(cwd);
-    if (root) return projectInfo(root);
+    if (root) return root;
   }
 
-  // Skip the executable itself (abs[0] is usually node.exe / python).
-  const isExe = (t) => t === tokens[0];
   for (const t of abs) {
-    if (isExe(t) || VENDOR_SEGMENT.test(t) || SYSTEM_DIR.test(t)) continue;
+    if (t === exe || VENDOR_SEGMENT.test(t) || SYSTEM_DIR.test(t)) continue;
     const root = findProjectRoot(startDir(t));
-    if (root) return projectInfo(root);
+    if (root) return root;
   }
 
   if (cwd) {
-    for (const t of tokens.slice(1)) {
+    for (const t of args) {
       if (isAbsolute(t) || t.startsWith('-') || !/[\\/.]/.test(t)) continue;
       const root = findProjectRoot(startDir(join(cwd, t)));
-      if (root) return projectInfo(root);
+      if (root) return root;
     }
   }
   return null;
